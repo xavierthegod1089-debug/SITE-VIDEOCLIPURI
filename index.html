@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Story Shorts Studio</title>
+<style>
+:root{--bg:#cfe0ff;--card:#fff;--ink:#14123a;--line:#aebde6;--go:#d92c12;--y:#ffe61a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#14132b;--card:#222047;--ink:#f0f1ff;--line:#48447f;--y:#6a5c00;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;padding:16px}
+h1{font:900 30px/1.1 "Trebuchet MS",sans-serif;margin:0 0 14px}h2{font-size:18px;margin:0 0 10px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;max-width:1040px;margin:auto}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+section{background:var(--card);border-radius:18px;border-bottom:5px solid var(--line);padding:14px;margin-bottom:14px}
+textarea,input,select,button{font:inherit;color:inherit;background:var(--card);border:2px solid var(--line);border-radius:10px;padding:8px;max-width:100%}
+textarea,#ask{width:100%}button{cursor:pointer;font-weight:700}button:focus-visible{outline:3px solid var(--go)}
+.go{background:var(--go);border-color:var(--go);color:#fff}button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}#log{max-height:180px;overflow:auto;white-space:pre-wrap}
+.icons button{width:76px;font-size:12px;line-height:1.2}.icons button span{display:block;font-size:28px}.icons button:hover{background:var(--y)}
+canvas#out{width:100%;border-radius:22px;background:#000}
+</style></head><body>
+<main><div>
+<h1>🎬 Story Shorts Studio</h1>
+<section><h2>💡 1. Ideea</h2>
+<div id="log">Scrie ideea ta (poate fi în română). Povestea iese în engleză pentru voce.</div>
+<div class="row"><select id="prov" aria-label="AI service"><option value="ollama">Ollama (on your PC, no key)</option><option value="groq">Groq (free key)</option><option value="openrouter">OpenRouter (free key)</option><option value="gemini">Google Gemini (key)</option></select><input type="password" id="key" placeholder="Cheia API" aria-label="API key"></div>
+<p><a id="keylink" target="_blank" rel="noopener" href="https://ollama.com">🔑 Obține serviciul</a></p>
+<input id="ask" placeholder="Ex.: în orașul acesta e ilegal să alergi">
+<div class="row"><button id="send">💬 Întreabă</button><button class="go" id="auto">✨ Din idee în video</button><button id="use">📄 Folosește ca scenariu</button><input id="model" value="llama3.2" size="22" aria-label="Model name"></div></section>
+<section><h2>📝 2. Scenariul (o scenă pe rând)</h2>
+<textarea id="script" rows="11"></textarea>
+<div class="row"><select id="sample"><option value="0">Exemplu: e ilegal să alergi</option><option value="1">Exemplu: umbra pleacă</option></select>
+<select id="style"><option value="block">Block town 3D</option><option value="flat">What-if round faces</option></select></div>
+<p>Apasă o pictogramă ca să o pui pe rândul unde e cursorul:</p><div class="row icons" id="icons"></div></section>
+<section><h2>🎙️ 3. Vocea</h2>
+<div class="row"><select id="voice"><option value="am_puck">AI voice: Puck (male)</option><option value="am_michael">AI voice: Michael (male)</option><option value="af_heart">AI voice: Heart (female)</option><option value="">No AI voice</option></select></div>
+<p>Sau înregistrarea ta: <input type="file" id="file" accept="audio/*"></p></section>
+</div>
+<div><canvas id="out" width="720" height="1280"></canvas>
+<div class="row"><button class="go" id="make">🎥 Creează video</button><a id="dl" hidden>⬇️ Descarcă video</a><a id="srt" hidden>💬 Subtitrări (.srt)</a><a id="vtt" hidden>Subtitrări (.vtt)</a></div>
+<p id="status" role="status">Ține fila deschisă cât se înregistrează.</p></div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const samples=[`[walk] In this town, running is completely illegal.
+[walk] I always walked slowly, just like my parents.
+[run] Until the day my ice cream truck drove away.
+[police] One step too fast, and the police arrived.
+[arrest] They put me in the car in front of everyone.
+[jail] In jail, my cellmate was arrested for jogging.
+[crowd] Outside, the whole town came to protest, very slowly.
+[police] The chief rushed over to stop them. He was running!
+[arrest] So the police had to arrest their own chief.
+[party] Running became legal, and I never got my ice cream`,
+`[walk] What if your shadow quit its job?
+[sad] Mine left on a Monday without saying why.
+[run] I chased it all the way down Main Street.
+[shrink] Without a shadow, I started getting smaller.
+[wave] Then I found it, waving from across the road.
+[grow] It came back, but only if I did the dishes.`];
+$('script').value=samples[0];
+$('sample').onchange=e=>{$('script').value=samples[e.target.value];$('style').value=e.target.value==1?'flat':'block'};
+
+/* 3D town */
+const W=720,H=1280,gl=new THREE.WebGLRenderer({antialias:true});gl.setSize(W,H,false);gl.shadowMap.enabled=true;
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(45,W/H,.1,300);
+scene.background=new THREE.Color('#9fc0f8');scene.fog=new THREE.Fog('#f4d3c4',60,160);
+scene.add(new THREE.HemisphereLight('#ffffff','#667',.75));
+const sun=new THREE.DirectionalLight('#fff2dd',.75);sun.position.set(8,20,12);sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-20,right:20,top:20,bottom:-20});sun.shadow.mapSize.set(2048,2048);scene.add(sun);
+function box(p,w,h,d,c,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:c}));m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;p.add(m);return m}
+box(scene,8,.2,200,'#25233f',0,-.1,-60);
+for(let z=20;z>-120;z-=4)box(scene,.2,.02,1.8,'#f5b301',0,.02,z);
+for(const s of[-1,1]){box(scene,5,.3,200,'#b9b4c4',s*6.5,0,-60);box(scene,40,.1,200,'#4c9a3c',s*29,-.1,-60);
+ for(let i=0;i<14;i++){const z=10-i*8,h=4+(i*7%5);
+  box(scene,5,h,6.5,['#c2603f','#e2b48a','#8fa876','#5f8fc0'][(i+(s>0?2:0))%4],s*11.5,h/2,z);
+  box(scene,5.4,.4,6.9,'#f3d9c9',s*11.5,h,z);
+  for(let y=1.4;y<h-.6;y+=1.8)for(const dz of[-2,0,2])box(scene,.1,1,.9,'#dff0ff',s*9,y,z+dz);
+  box(scene,.4,2,.4,'#7a4a22',s*5,1,z+4);box(scene,2,1.8,2,'#2f8a2f',s*5,2.8,z+4)}
+ for(let i=0;i<4;i++){const h=34+i*6;box(scene,7,h,7,'#6f8fc4',s*(9+i*7),h/2,-110-i*6);for(let y=2;y<h;y+=2.5)box(scene,7.2,.3,7.2,'#cfe0ff',s*(9+i*7),y,-110-i*6)}}
+
+for(let i=0;i<9;i++){const s=i%2?1:-1,z=-10-i*9;box(scene,.18,3.4,.18,'#222',s*4.4,1.7,z);box(scene,.9,.2,.4,'#fff3b0',s*4,3.4,z);
+ box(scene,.5,.8,.5,i%3?'#d92c12':'#1c4fc4',s*5.6,.55,z+3)}
+for(let i=0;i<14;i++){const x=Math.sin(i*77)*45,y=22+i%5*4,z=-100-i%4*8;box(scene,6,1.4,2,'#fff',x,y,z);box(scene,3,1.4,2,'#fff',x+1,y+1,z)}
+/* characters */
+function blocky(shirt,pants,hair){const g=new THREE.Group(),skin='#c99572';
+ box(g,1.2,1.3,.6,shirt,0,1.95,0);box(g,1.22,.15,.62,'#139a2c',0,1.7,0);box(g,.17,.17,.02,'#10b52c',.3,2.25,.31);
+ box(g,.9,.85,.8,skin,0,3.05,0);box(g,1,.28,.9,hair,0,3.55,0);box(g,.98,.5,.2,hair,0,3.3,-.38);
+ for(let i=0;i<9;i++)box(g,.3,.18,.3,hair,(i%3-1)*.3,3.73+(i%2)*.05,(Math.floor(i/3)-1)*.26);
+ g.eyes=[];g.brows=[];for(const x of[-.2,.2]){g.eyes.push(box(g,.11,.17,.02,'#111',x,3.1,.41));g.brows.push(box(g,.22,.05,.02,'#2a170f',x,3.29,.41))}
+ g.mouth=box(g,.3,.08,.02,'#511',0,2.82,.41);g.arms=[];g.legs=[];
+ for(const s of[-1,1]){const a=new THREE.Group();a.position.set(s*.82,2.5,0);box(a,.4,1.2,.45,shirt,0,-.45,0);box(a,.4,.28,.45,skin,0,-1.18,0);g.add(a);g.arms.push(a);
+  const l=new THREE.Group();l.position.set(s*.31,1.3,0);box(l,.58,1.1,.55,pants,0,-.55,0);box(l,.6,.22,.7,'#d92c12',0,-1.18,.06);g.add(l);g.legs.push(l)}
+ return g}
+function flat(shirt,pants,hair){const g=new THREE.Group(),c=document.createElement('canvas');c.width=256;c.height=512;const x=c.getContext('2d');
+ const oval=(a,b,rx,ry,f)=>{x.beginPath();x.ellipse(a,b,rx,ry,0,0,7);x.fillStyle=f;x.fill()};
+ x.strokeStyle='#17131f';x.lineWidth=11;x.lineCap='round';x.beginPath();
+ for(const s of[-1,1]){x.moveTo(128+s*20,350);x.lineTo(128+s*30,490);x.lineTo(128+s*55,492);x.moveTo(128+s*35,250);x.quadraticCurveTo(128+s*85,280,128+s*80,345)}x.stroke();
+ oval(128,295,46,75,shirt);x.stroke();oval(128,135,105,105,'#f4f2ff');x.stroke();
+ oval(128,55,85,36,hair);for(const s of[-1,1]){oval(128+s*38,140,11,16,'#111');x.beginPath();x.moveTo(128+s*20,108);x.lineTo(128+s*58,112);x.stroke()}
+ x.beginPath();x.moveTo(112,188);x.lineTo(144,185);x.stroke();
+ const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));sp.scale.set(2.1,4.2,1);sp.position.y=2.05;g.add(sp);g.arms=[];g.legs=[];return g}
+/* props */
+const car=new THREE.Group();box(car,2.6,.9,4.6,'#f4f6ff',0,1,0);box(car,2.65,.35,2,'#1745c4',0,1,0);box(car,2.3,.9,2.3,'#24375f',0,1.85,-.2);box(car,2.4,.15,2.4,'#f4f6ff',0,2.35,-.2);
+for(const x of[-1.25,1.25])for(const z of[-1.5,1.5])box(car,.4,.9,.9,'#111',x,.45,z);
+const red=box(car,.7,.3,.5,'#f11',-.45,2.6,-.2),blue=box(car,.7,.3,.5,'#14f',.45,2.6,-.2);scene.add(car);
+const jail=new THREE.Group();jail.position.x=200;scene.add(jail);box(jail,30,.2,30,'#6d6a78',0,-.1,0);box(jail,30,20,.5,'#8c8797',0,10,-4);
+for(let y=1;y<9;y+=1)for(let x=-10;x<11;x+=2.4)box(jail,2.2,.08,.05,'#6b6675',x+(y%2),y,-3.7);
+box(jail,2,1.6,.1,'#bfe0ff',2.5,5,-3.7);for(const x of[2,2.5,3])box(jail,.1,1.6,.1,'#222',x,5,-3.6);
+const bars=new THREE.Group();jail.add(bars);for(let x=-4;x<=4;x+=.9)box(bars,.12,5.5,.12,'#2b2b33',x,2.75,3.2);box(bars,8.4,.2,.2,'#2b2b33',0,5.4,3.2);
+const confetti=new THREE.Group();scene.add(confetti);for(let i=0;i<120;i++)box(confetti,.14,.22,.03,['#ff2d55','#ffe61a','#10b52c','#1e7bff'][i%4],Math.sin(i*91)*6,(i*37%90)/10,Math.cos(i*53)*4);
+let cast=[],cops=[],crowd=[];
+function makeCast(style){[...cast,...cops,...crowd].forEach(c=>scene.remove(c));const f=style=='flat'?flat:blocky,add=(a,b,c)=>{const g=f(a,b,c);scene.add(g);return g};
+ cast=[add('#eeeaf2','#1c3fc4','#22a838'),add('#d8336f','#243057','#4a2618'),add('#1d68c9','#2b2c46','#2a170f')];
+ cops=[add('#14285c','#0e1736','#0a0f26')];
+ crowd=['#e8902a','#7a3fc0','#2a9d8f','#c0392b','#667788','#d4b000'].map((c,i)=>add(c,'#2b2c46',i%2?'#111':'#6b3a1a'))}
+
+/* one frame: scene i, progress p, time t */
+const ease=x=>{x=Math.min(1,Math.max(0,x));return x*x*(3-2*x)};
+function pose(g,a,t,mood,k){const w=Math.sin(t*(a=='run'?13:7)+k),move=a=='walk'||a=='run';
+ g.arms.forEach((m,j)=>{m.rotation.x=move?w*(j?-.7:.7):a=='idle'?Math.sin(t*2+k+j)*.06:0;m.rotation.z=a=='wave'&&(j||!k)?(j?1:-1)*(2.5+w*.35):a=='jump'?(j?2.4:-2.4):mood=='shock'?(j?.9:-.9):0});
+ g.legs.forEach((l,j)=>l.rotation.x=move?w*(j?.7:-.7):0);
+ if(g.mouth){g.mouth.scale.set(mood=='shock'?.7:1,mood=='happy'?2:mood=='shock'?3.5:.8,1);g.brows.forEach((b,j)=>{b.rotation.z=mood=='sad'?(j?-.35:.35):0;b.position.y=mood=='shock'?3.37:3.29});g.eyes.forEach(e=>e.scale.y=(t+k)%3<.12?.15:1)}}
+function put(g,x,y,z,size=1,turn=0){g.visible=true;g.position.set(x,y,z);g.scale.setScalar(size);g.rotation.set(0,turn,0)}
+function frame(i,p,t,act,style){
+ const inJail=act=='jail'||act=='escape',fx=inJail?200:0,e=ease(p);
+ [...cast,...cops,...crowd].forEach(g=>g.visible=false);car.visible=act=='police'||act=='arrest';bars.visible=inJail;confetti.visible=act=='party';
+ const [me,mum,dad]=cast,cop=cops[0];
+ let mood={sad:'sad',jail:'sad',police:'shock',arrest:'sad',shrink:'shock',party:'happy',wave:'happy',jump:'happy',grow:'happy',escape:'happy'}[act]||'calm';
+ const a=act=='party'?'jump':['walk','run','jump','wave','sad'].includes(act)?act:'idle';
+ let x=0,z=2,y=0,size=.85,ma=a;
+ if(a=='walk'||a=='run'){z+=(e-.5)*(a=='run'?7:2.5);y=Math.abs(Math.sin(t*(a=='run'?13:7)))*.1}
+ if(a=='jump')y=Math.abs(Math.sin(t*5))*1.1;
+ if(act=='shrink')size*=1-.55*e;if(act=='grow')size*=1+.8*e;
+ if(act=='police'){car.position.set(3,0,-24+25*ease(p/.55));put(cop,3-5*ease((p-.5)/.3)+.0,0,1.5,1,-.5);cop.visible=p>.45;pose(cop,p<.8?'walk':'wave',t,'calm',1);x=-.3}
+ if(act=='arrest'){const go=ease((p-.55)/.45),in_=ease(p/.45);car.position.set(3,0,1-30*go);x=2.4*in_;y=Math.abs(Math.sin(t*7))*.1*(p<.45);ma=p<.45?'walk':'idle';
+  if(p<.5){put(cop,x-1.4,0,1.5,1,.5);pose(cop,'walk',t,'calm',1)}}
+ if(act=='jail'){z=1.5;put(cop,200+7-14*e,0,5.5,1,-1.57);pose(cop,'walk',t,'calm',1);put(mum,201.8,0,.5);pose(mum,'idle',t,'sad',2)}
+ if(act=='escape'){bars.position.y=5.5*ease(p/.35);z=1+7*ease((p-.3)/.7);ma=p>.3?'run':'idle'}
+ if(!(act=='arrest'&&p>=.48)){put(me,fx+x,y,z,size);pose(me,ma,t,mood,0)}
+ if(!inJail)[mum,dad].forEach((g,k)=>{const side=k?2.4:-2.4,calm=mood=='happy'?'happy':mood=='calm'?'calm':'shock';
+  put(g,side,a=='jump'?Math.abs(Math.sin(t*5+k+1))*.8:0,-.5+(a=='walk'?(e-.5)*2.5:0),1,-side*.08);pose(g,a=='run'||a=='sad'?'idle':a,t,calm,k+1)});
+ if(act=='crowd'||act=='party')crowd.forEach((g,k)=>{put(g,(k%2?1:-1)*(1.6+Math.floor(k/2)*1.2),act=='party'?Math.abs(Math.sin(t*6+k))*.8:0,-3-Math.floor(k/2)*1.5);pose(g,act=='party'?'jump':'wave',t,'happy',k)});
+ confetti.position.set(0,-(t*2%3),0);
+ const on=Math.floor(t*6)%2;red.material.color.set(on?'#f11':'#500');blue.material.color.set(on?'#016':'#24f');
+ /* camera: offsets from focus [x,y,z,lookY]; slow push-in */
+ const wide=[0,6,16,1.8],hero=[0,2.8,7,2.3],low=[-4.5,1.4,7.5,2],high=[4.5,7,9,1.2];
+ const list={police:[[-5,3.5,12,1.8],hero],arrest:[[-6,4,11,1.5],[0,7,16,1.5]],jail:[[0,3,12,2.2],[-2,2.6,7,2.3]],escape:[[0,3,13,2],low],crowd:[wide,high],party:[wide,low],sad:[hero,high],grow:[low,wide],shrink:[high,hero]}[act]||(i?[[wide,hero],[low,hero],[high,wide]][i%3]:[wide,hero]);
+ const dur2=p<.55?0:1,c=list[dur2],push=1-.08*(dur2?(p-.55)/.45:p/.55);
+ const lx=fx+x*.5,lz=inJail?1.5:z;
+ cam.position.set(lx+c[0]*push,c[1],lz+c[2]*push);cam.lookAt(lx,c[3],lz);
+ sun.position.set(fx+8,20,lz+12);sun.target.position.set(fx,0,lz);scene.add(sun.target);gl.render(scene,cam)}
+
+const out=$('out'),ctx=out.getContext('2d');
+function caption(word){ctx.font='900 76px "Trebuchet MS",sans-serif';ctx.textAlign='center';ctx.lineJoin='round';ctx.lineWidth=16;ctx.strokeStyle='#000';ctx.fillStyle='#e8ff1a';ctx.strokeText(word,360,950,660);ctx.fillText(word,360,950,660)}
+function guess(t){const r=[['arrest',/\b(arrest|handcuff|put me in the car|took me)/],['escape',/\b(escape|broke out|released|freed)/],['jail',/\b(jail|prison|cell)/],['police',/\b(police|cop|officer|siren)/],['party',/\b(party|celebrat|legal again|became legal)/],['crowd',/\b(protest|whole town|crowd|neighbors)/],['run',/\b(run|ran|chase|escape|race)/],['jump',/\b(jump|hop|bounce|excited|won)/],['sad',/\b(sad|cry|cried|angry|stared|lost|illegal)/],['shrink',/\b(shrink|tiny|small)/],['grow',/\b(grow|grew|giant|huge)/],['wave',/\b(wave|hello|bye|everyone)/]].find(x=>x[1].test(t.toLowerCase()));return r?r[0]:'walk'}
+function parse(){return $('script').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const m=l.match(/^\[(\w+)\]\s*/);const text=m?l.slice(m[0].length):l;return{act:m?m[1].toLowerCase():guess(text),text}}).filter(s=>s.text)}
+function preview(){makeCast($('style').value);frame(0,0,0,'idle',$('style').value);ctx.drawImage(gl.domElement,0,0)}
+preview();$('style').onchange=preview;
+
+/* record */
+let tts,asr,audio;
+async function transcribe(buf){say('Listening to your recording to make captions (first time downloads a free model)…');
+ const off=new OfflineAudioContext(1,Math.ceil(buf.duration*16000),16000),s=off.createBufferSource();s.buffer=buf;s.connect(off.destination);s.start();
+ const pcm=(await off.startRendering()).getChannelData(0);
+ if(!asr){const {pipeline}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/+esm');asr=await pipeline('automatic-speech-recognition','onnx-community/whisper-base_timestamped',{dtype:'q8'})}
+ const r=await asr(pcm,{return_timestamps:'word',chunk_length_s:30,stride_length_s:5});
+ return r.chunks.map(c=>({w:c.text.trim(),a:c.timestamp[0],b:c.timestamp[1]??buf.duration}))}
+function srt(words){const t=x=>new Date(x*1000).toISOString().slice(11,23).replace('.',',');let o='';
+ for(let i=0,n=1;i<words.length;i+=4,n++){const g=words.slice(i,i+4);o+=`${n}\n${t(g[0].a)} --> ${t(g[g.length-1].b)}\n${g.map(x=>x.w).join(' ')}\n\n`}
+ $('srt').href=URL.createObjectURL(new Blob([o],{type:'text/plain'}));$('srt').download='captions.srt';$('srt').hidden=false;
+ $('vtt').href=URL.createObjectURL(new Blob(['WEBVTT\n\n'+o.replace(/(\d),(\d{3})/g,'$1.$2')],{type:'text/vtt'}));$('vtt').download='captions.vtt';$('vtt').hidden=false}
+const say=m=>$('status').textContent=m;
+$('make').onclick=async()=>{
+ const lines=parse(),style=$('style').value;if(!lines.length)return say('Write at least one script line.');
+ $('make').disabled=true;$('dl').hidden=true;$('srt').hidden=$('vtt').hidden=true;
+ try{
+  audio=audio||new AudioContext();await audio.resume();
+  const file=$('file').files[0],voice=$('voice').value;let own,clips=[];
+  if(file)own=await audio.decodeAudioData(await file.arrayBuffer());
+  else if(external()){clips=await narrate(lines)}
+  else if(voice){try{
+    if(!tts){say('Downloading the free voice model (first time only, this can take a few minutes)…');
+     const {KokoroTTS}=await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm');
+     tts=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm'})}
+    for(const [i,l] of lines.entries()){say(`Recording voice ${i+1} of ${lines.length}…`);
+     const r=await tts.generate(l.text,{voice}),b=audio.createBuffer(1,r.audio.length,r.sampling_rate);b.copyToChannel(r.audio,0);clips.push(b)}
+   }catch(e){clips=[];if(!confirmSilent(e))return}}
+  const min=style=='block'?3:4;
+  let durs=lines.map((l,i)=>clips[i]?Math.max(min,clips[i].duration+.25):Math.max(min,l.text.split(' ').length/2.5));
+  const counts=lines.map(l=>l.text.split(/\s+/).length),sum=counts.reduce((a,b)=>a+b);
+  let heard=[];if(own){try{heard=$('subs').value=='groq'?await groqWords(file):await transcribe(own)}catch(e){say('Auto captions failed, using your script instead. '+e.message)}
+   durs=counts.map(w=>own.duration*w/sum);
+   if(heard.length){let n=0;const at=counts.map(c=>{const i=Math.round(n/sum*heard.length);n+=c;return i?heard[Math.min(i,heard.length-1)].a:0});
+    durs=at.map((a,i)=>Math.max(.5,(at[i+1]??own.duration)-a))}}
+  if(!own)durs=fit(durs);
+  const starts=[];let total=0;durs.forEach(d=>{starts.push(total);total+=d});
+  const words=heard.length?heard:lines.flatMap((l,i)=>{const w=l.text.split(/\s+/),len=clips[i]?clips[i].duration:durs[i];return w.map((x,k)=>({w:x,a:starts[i]+len*k/w.length,b:starts[i]+len*(k+1)/w.length}))});
+  makeCast(style);
+  const dest=audio.createMediaStreamDestination(),stream=out.captureStream(30);stream.addTrack(dest.stream.getAudioTracks()[0]);
+  const type=['video/mp4;codecs=avc1,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));
+  const rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:8e6}),data=[];rec.ondataavailable=e=>data.push(e.data);
+  const done=new Promise(r=>rec.onstop=r),t0=audio.currentTime+.1;
+  const play=(b,at)=>{const s=audio.createBufferSource();s.buffer=b;s.connect(dest);s.connect(audio.destination);s.start(at)};
+  sfx(audio,dest,lines,durs,starts,t0);
+  if(own)play(own,t0);else clips.forEach((b,i)=>play(b,t0+starts[i]));
+  rec.start();say(`Recording ${Math.round(total)} seconds…`);
+  await new Promise(end=>{const tick=()=>{const t=Math.max(0,audio.currentTime-t0);if(t>=total)return end();
+    let i=starts.length-1;while(starts[i]>t)i--;const p=(t-starts[i])/durs[i];
+    if(!drawMedia(ctx,i)){frame(i,p,t,lines[i].act,style);ctx.drawImage(gl.domElement,0,0)}
+    const cur=words.findLast(x=>x.a<=t);if(cur)caption(cur.w);requestAnimationFrame(tick)};tick()});
+  rec.stop();await done;
+  const ext=type.includes('mp4')?'mp4':'webm',a=$('dl');a.href=URL.createObjectURL(new Blob(data,{type}));a.download='short.'+ext;a.hidden=false;srt(words);
+  say(`Done: ${Math.round(total)} s ${ext.toUpperCase()}. ${total>180?'This is over the 3-minute Shorts limit.':''}`);
+ }catch(e){say('Could not make the video: '+e.message)}
+ finally{$('make').disabled=false}
+};
+function confirmSilent(e){say('AI voice failed to load ('+e.message+'). Recording with captions only.');return true}
+
+/* agent chat */
+const history=[{role:'system',content:"You are a comedy screenwriter for animated Shorts. Write ONE complete story in English with a clear beginning, middle and end: hook, the town rule, the hero breaks it, a visible consequence (police, arrest, jail), a clever solution, a final twist that calls back to the hook. Every line must be caused by the line before it. First person, same hero throughout. When asked for a script, reply ONLY with 10 to 14 lines, max 14 words each, each starting with one tag that shows exactly what happens: [walk] [run] [jump] [wave] [sad] [police] [arrest] [jail] [escape] [crowd] [party] [shrink] [grow]. Put [arrest] after [police] and before [jail]."}];
+let last='';
+const services={ollama:['http://localhost:11434/v1','llama3.2','https://ollama.com'],
+ groq:['https://api.groq.com/openai/v1','openai/gpt-oss-120b','https://console.groq.com/keys'],
+ openrouter:['https://openrouter.ai/api/v1','openrouter/free','https://openrouter.ai/keys'],
+ gemini:['https://generativelanguage.googleapis.com/v1beta/openai','gemini-3.5-flash','https://aistudio.google.com/apikey']};
+$('prov').onchange=()=>{const v=services[$('prov').value];$('model').value=v[1];$('keylink').href=v[2];$('key').value=''};
+async function ask(q){history.push({role:'user',content:q});$('send').disabled=$('auto').disabled=true;$('log').textContent='Thinking…';
+ try{const headers={'Content-Type':'application/json'};if($('key').value)headers.Authorization='Bearer '+$('key').value.trim();
+  const r=await fetch(services[$('prov').value][0]+'/chat/completions',{method:'POST',headers,body:JSON.stringify({model:$('model').value,messages:history})});
+  const j=await r.json();if(!r.ok)throw Error((j.error||j[0]?.error)?.message||r.status);
+  last=j.choices[0].message.content;history.push({role:'assistant',content:last});$('log').textContent=last;return true}
+ catch(e){history.pop();$('log').textContent='The AI service did not answer. Check the key and model name (Ollama needs the page opened through http://localhost). '+e.message}
+ finally{$('send').disabled=$('auto').disabled=false}}
+const scriptLines=()=>last.split('\n').map(x=>x.trim()).filter(x=>x.startsWith('['));
+$('send').onclick=()=>{const q=$('ask').value.trim();if(q){$('ask').value='';ask(q)}};
+$('auto').onclick=async()=>{const q=$('ask').value.trim();if(!q)return say('Type your video idea first.');
+ audio=audio||new AudioContext();audio.resume();$('file').value='';
+ if(!await ask('Write the script now for this idea: '+q))return say('No script, so no video.');
+ const draft=last;say('Verific logica poveștii…');
+ if(!await ask('Review that script as a strict editor. Fix any gap in cause and effect, weak ending or wrong tag. Reply only with the final script lines.')||!scriptLines().length)last=draft;
+ const l=scriptLines();if(!l.length)return say('The answer had no script lines. Try again.');
+ $('ask').value='';$('script').value=l.join('\n');$('make').click()};
+[['walk','🚶','Mers'],['run','🏃','Fugă'],['jump','🤸','Salt'],['wave','👋','Salut'],['sad','😢','Trist'],['police','🚓','Poliție'],['arrest','🚨','Arest'],['jail','🔒','Închisoare'],['escape','🔓','Evadare'],['crowd','👥','Mulțime'],['party','🎉','Petrecere'],['shrink','🔽','Micșorare'],['grow','🔼','Creștere']].forEach(([tag,icon,name])=>{
+ const b=document.createElement('button');b.innerHTML=`<span>${icon}</span>${name}`;$('icons').append(b);
+ b.onclick=()=>{const el=$('script'),lines=el.value.split('\n'),n=el.value.slice(0,el.selectionStart).split('\n').length-1;lines[n]=`[${tag}] `+lines[n].replace(/^\[\w+\]\s*/,'');el.value=lines.join('\n')}});
+$('ask').onkeydown=e=>{if(e.key=='Enter'&&!$('send').disabled)$('send').click()};
+$('use').onclick=()=>{const l=scriptLines();if(l.length)$('script').value=l.join('\n');else say('Ask the agent for a script first.')};
+</script><script src="director.js"></script>
+<script src="tools.js"></script>
+<script src="cloud.js"></script>
+</body></html>

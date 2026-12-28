@@ -1,0 +1,7 @@
+.env
+__pycache__/
+*.webm
+*.mp4
+*.wav
+*.onnx
+*.onnx.json

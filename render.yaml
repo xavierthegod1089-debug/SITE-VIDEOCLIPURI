@@ -1,0 +1,5 @@
+services:
+  - type: web
+    name: story-shorts-studio
+    runtime: static
+    staticPublishPath: .
